@@ -2,6 +2,7 @@ package app
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -80,9 +81,16 @@ func StartWithConfig(conf *handler.Configuration) error {
 	return r.Run(conf.Listen)
 }
 
-// newRouter builds the engine for a validated configuration.
-func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
-	r := gin.New()
+// newRouter builds the engine for a validated configuration. Route setups
+// that gin refuses (for example two routes on the same path and method)
+// are returned as errors instead of crashing.
+func newRouter(conf *handler.Configuration) (r *gin.Engine, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			r, err = nil, fmt.Errorf("invalid routes: %v", p)
+		}
+	}()
+	r = gin.New()
 	// Only proxies listed in trustedProxies may set the client IP through
 	// X-Forwarded-For; by default the connecting address is used.
 	if err := r.SetTrustedProxies(conf.TrustedProxies); err != nil {
@@ -92,6 +100,10 @@ func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
 	r.Use(conf.GetLoggingHandler())
 	r.Use(ginzap.Ginzap(logger, time.RFC3339, true))
 	r.Use(ginzap.RecoveryWithZap(logger, true))
+	// The whitelist goes before the metrics endpoint so /metrics is covered too.
+	if len(conf.WhiteList) > 0 {
+		r.Use(conf.GetWhitelistHandler())
+	}
 	m := ginmetrics.GetMonitor()
 	m.SetMetricPath("/metrics")
 	m.SetSlowTime(10)
@@ -99,9 +111,6 @@ func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
 	m.Use(r)
 	if conf.Compression {
 		r.Use(gzip.Gzip(gzip.DefaultCompression))
-	}
-	if len(conf.WhiteList) > 0 {
-		r.Use(conf.GetWhitelistHandler())
 	}
 	var discoveryHandler gin.HandlerFunc
 	var discoveryService *handler.DiscoveryService
@@ -117,9 +126,14 @@ func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
 			r.StaticFS(route.Path, http.Dir(route.ForwardUrl[7:]))
 			continue
 		}
+		hasOptions := false
 		for _, method := range route.AllowedMethods {
+			method = strings.ToUpper(strings.TrimSpace(method))
+			hasOptions = hasOptions || method == http.MethodOptions
 			handlerFunction := route.GetCoreHandler(conf, method, discoveryService)
-			if route.Cache > 0 {
+			// Only GET responses are cached: the cache key is the URL alone,
+			// so other methods would share or replay each other's responses.
+			if route.Cache > 0 && method == http.MethodGet {
 				if store == nil {
 					store = persistence.NewInMemoryStore(time.Minute)
 				}
@@ -132,6 +146,10 @@ func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
 				}, handlers...)
 			}
 			r.Handle(method, route.Path, handlers...)
+		}
+		// Answer CORS preflight requests unless the route forwards OPTIONS itself.
+		if route.Cors.Origin != "" && !hasOptions {
+			r.OPTIONS(route.Path, route.GetPreflightHandler())
 		}
 	}
 	return r, nil
