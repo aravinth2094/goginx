@@ -8,7 +8,7 @@ A simpler version of Nginx, BUT MORE.
 * Discovery Server (```POST /discovery { service, host, port }```)
 * Custom HTTP Headers
 * File Server
-* Whitelist
+* Whitelist (the client IP comes from X-Forwarded-For only when the connection is from a proxy listed in ```trustedProxies```)
 * Compression
 * CORS
 * Secure HTTP Headers
@@ -69,6 +69,9 @@ Advanced Sample goginx.json file
     "whitelist": [
         "127.0.0.1",
         "192.168.1.0/24"
+    ],
+    "trustedProxies": [
+        "10.0.0.0/8"
     ],
     "compression" : true,
     "upstreams" : {

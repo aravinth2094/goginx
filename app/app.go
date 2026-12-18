@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aravinth2094/goginx/config"
@@ -69,7 +70,24 @@ func StartWithConfig(conf *handler.Configuration) error {
 	if err != nil {
 		return err
 	}
+	r, err := newRouter(conf)
+	if err != nil {
+		return err
+	}
+	if conf.Certificate != "" && conf.Key != "" {
+		return r.RunTLS(conf.Listen, conf.Certificate, conf.Key)
+	}
+	return r.Run(conf.Listen)
+}
+
+// newRouter builds the engine for a validated configuration.
+func newRouter(conf *handler.Configuration) (*gin.Engine, error) {
 	r := gin.New()
+	// Only proxies listed in trustedProxies may set the client IP through
+	// X-Forwarded-For; by default the connecting address is used.
+	if err := r.SetTrustedProxies(conf.TrustedProxies); err != nil {
+		return nil, err
+	}
 	logger, _ := zap.NewProduction()
 	r.Use(conf.GetLoggingHandler())
 	r.Use(ginzap.Ginzap(logger, time.RFC3339, true))
@@ -95,7 +113,7 @@ func StartWithConfig(conf *handler.Configuration) error {
 	var store *persistence.InMemoryStore
 
 	for _, route := range conf.Routes {
-		if route.ForwardUrl[:7] == "file://" {
+		if strings.HasPrefix(route.ForwardUrl, "file://") {
 			r.StaticFS(route.Path, http.Dir(route.ForwardUrl[7:]))
 			continue
 		}
@@ -116,11 +134,7 @@ func StartWithConfig(conf *handler.Configuration) error {
 			r.Handle(method, route.Path, handlers...)
 		}
 	}
-
-	if conf.Certificate != "" && conf.Key != "" {
-		return r.RunTLS(conf.Listen, conf.Certificate, conf.Key)
-	}
-	return r.Run(conf.Listen)
+	return r, nil
 }
 
 func Start() error {

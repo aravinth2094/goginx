@@ -130,12 +130,16 @@ func (conf Configuration) GetWhitelistHandler() gin.HandlerFunc {
 		whiteList[ip] = true
 	}
 	return func(c *gin.Context) {
+		clientIP := c.ClientIP()
+		if whiteList[clientIP] {
+			return
+		}
 		for _, ip := range conf.WhiteList {
-			if whiteList[c.ClientIP()] || cidrRangeContains(ip, c.ClientIP()) {
+			if cidrRangeContains(ip, clientIP) {
 				return
 			}
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": c.ClientIP() + " is not allowed"})
 		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": clientIP + " is not allowed"})
 	}
 }
 
