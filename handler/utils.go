@@ -49,10 +49,22 @@ func (route Route) addCorsHeaders(c *gin.Context) {
 		c.Writer.Header().Add("Access-Control-Allow-Headers", route.Cors.AllowedHeaders)
 	}
 	if route.Cors.CacheControl != "" {
-		c.Writer.Header().Add("Access-Control-Allow-Cache", route.Cors.CacheControl)
+		c.Writer.Header().Set("Cache-Control", route.Cors.CacheControl)
 	}
 	if route.Cors.Vary != "" {
-		c.Writer.Header().Add("Access-Control-Allow-Vary", route.Cors.Vary)
+		c.Writer.Header().Add("Vary", route.Cors.Vary)
+	}
+}
+
+// GetPreflightHandler answers a CORS preflight (OPTIONS) request with the
+// route's CORS headers and no body.
+func (route Route) GetPreflightHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if route.SecureHeaders {
+			route.addSecureHeaders(c)
+		}
+		route.addCorsHeaders(c)
+		c.AbortWithStatus(http.StatusNoContent)
 	}
 }
 
@@ -116,6 +128,11 @@ func (conf *Configuration) Validate() error {
 		if len(route.AllowedMethods) == 0 && route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "file" {
 			return fmt.Errorf("%s must contain atleast one allowedMethod", route.Path)
 		}
+		for _, method := range route.AllowedMethods {
+			if !validMethod(method) {
+				return fmt.Errorf("%s has an invalid allowedMethod %q", route.Path, method)
+			}
+		}
 		if route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "http" && route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "file" && route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "https" {
 			if _, ok := conf.Upstreams[route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")]]; !ok {
 				return fmt.Errorf("%s forwardUrl not in upstream", route.ForwardUrl)
@@ -133,6 +150,21 @@ func NewDiscoveryService() *DiscoveryService {
 		services:            make(map[string][]DiscoveryClient),
 		serviceCurrentIndex: make(map[string]int),
 	}
+}
+
+// validMethod reports whether method is made of letters only, which is what
+// gin accepts once it is upper-cased.
+func validMethod(method string) bool {
+	method = strings.TrimSpace(method)
+	if method == "" {
+		return false
+	}
+	for _, r := range method {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *DiscoveryService) GetService(serviceName string) (*DiscoveryClient, error) {

@@ -244,3 +244,16 @@ func TestCidrRangeNotContains(t *testing.T) {
 		t.Error("cidrRangeContains failed")
 	}
 }
+
+func TestValidateAllowedMethods(t *testing.T) {
+	for method, ok := range map[string]bool{"GET": true, "post": true, "": false, "GET,POST": false, "PO ST": false} {
+		conf := &Configuration{
+			Listen: ":80",
+			Log:    "./log",
+			Routes: []Route{{Path: "/", AllowedMethods: []string{method}, ForwardUrl: "http://localhost/"}},
+		}
+		if err := conf.Validate(); (err == nil) != ok {
+			t.Errorf("method %q: err = %v", method, err)
+		}
+	}
+}
