@@ -27,8 +27,14 @@ jobs:
         version: "~> v2"
         install-only: true
 
+    - name: Vet
+      run: go vet ./...
+
     - name: Test
       run: make test
+
+    - name: Race test
+      run: go test -race ./...
 
     - name: Build
       run: make build
