@@ -1,13 +1,16 @@
 package app
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aravinth2094/goginx/config"
@@ -22,13 +25,21 @@ import (
 	"go.uber.org/zap"
 )
 
+// Version is set from main at build time.
+var Version = "dev"
+
 func initialize() string {
 	configFileLocation := flag.String("c", "goginx.json", "Goginx configuration file location")
 	validate := flag.Bool("V", false, "Validate configuration file")
 	help := flag.Bool("h", false, "Print this help")
+	showVersion := flag.Bool("v", false, "Print the version")
 	flag.Parse()
 	if *help {
 		flag.Usage()
+		os.Exit(0)
+	}
+	if *showVersion {
+		fmt.Println("goginx", Version)
 		os.Exit(0)
 	}
 	if *validate {
@@ -39,6 +50,7 @@ func initialize() string {
 		if err := conf.Validate(); err != nil {
 			log.Fatalln(err)
 		}
+		fmt.Println("configuration is valid")
 		os.Exit(0)
 	}
 	gin.SetMode(gin.ReleaseMode)
@@ -47,7 +59,7 @@ func initialize() string {
 }
 
 func initLogFile(conf *handler.Configuration) error {
-	logfile, err := os.OpenFile(conf.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0666)
+	logfile, err := os.OpenFile(conf.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -75,11 +87,44 @@ func StartWithConfig(conf *handler.Configuration) error {
 	if err != nil {
 		return err
 	}
-	if conf.Certificate != "" && conf.Key != "" {
-		return r.RunTLS(conf.Listen, conf.Certificate, conf.Key)
-	}
-	return r.Run(conf.Listen)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runServer(ctx, newServer(conf.Listen, r), conf.Certificate, conf.Key)
 }
+
+// newServer returns an HTTP server with timeouts that stop slow clients
+// from holding connections open indefinitely.
+func newServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+}
+
+// runServer serves until ctx is cancelled, then lets in-flight requests
+// finish (up to shutdownTimeout) before returning.
+func runServer(ctx context.Context, srv *http.Server, certificate, key string) error {
+	errc := make(chan error, 1)
+	go func() {
+		if certificate != "" && key != "" {
+			errc <- srv.ListenAndServeTLS(certificate, key)
+		} else {
+			errc <- srv.ListenAndServe()
+		}
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
+
+const shutdownTimeout = 30 * time.Second
 
 // newRouter builds the engine for a validated configuration. Route setups
 // that gin refuses (for example two routes on the same path and method)
