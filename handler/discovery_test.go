@@ -114,19 +114,6 @@ func TestDiscoveryHeartBeat(t *testing.T) {
 	}
 }
 
-func TestDiscoveryRouteWithoutService(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	conf := &Configuration{Discovery: true, Upstreams: map[string][]string{"api": {"http://127.0.0.1"}}}
-	route := Route{Path: "/x", ForwardUrl: "api:/x", AllowedMethods: []string{"GET"}}
-	r := gin.New()
-	r.GET("/x", route.GetCoreHandler(conf, http.MethodGet, NewDiscoveryService()))
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
-	if w.Code != http.StatusServiceUnavailable {
-		t.Errorf("got %d, want 503", w.Code)
-	}
-}
-
 func TestDiscoveryConcurrent(t *testing.T) {
 	r, service := newDiscoveryRouter(t)
 	var wg sync.WaitGroup

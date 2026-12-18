@@ -3,7 +3,7 @@ package handler
 import (
 	"bytes"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -13,31 +13,64 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryService *DiscoveryService) gin.HandlerFunc {
-	rr, _ := conf.getLoadBalancer(route)
-	ds := func() *DiscoveryClient {
-		client, _ := discoveryService.GetService(route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")])
-		return client
-	}
-	next := func() (*DiscoveryClient, string) {
-		if conf.Discovery {
-			ds := ds()
-			if ds == nil {
-				return nil, ""
+// proxyClient passes redirects back to the caller instead of following them.
+var proxyClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+// hopHeaders apply to a single connection and are not forwarded.
+var hopHeaders = []string{
+	"Connection",
+	"Keep-Alive",
+	"Proxy-Authenticate",
+	"Proxy-Authorization",
+	"Proxy-Connection",
+	"Te",
+	"Trailer",
+	"Transfer-Encoding",
+	"Upgrade",
+}
+
+func removeHopHeaders(header http.Header) {
+	for _, h := range header["Connection"] {
+		for _, field := range strings.Split(h, ",") {
+			if field = strings.TrimSpace(field); field != "" {
+				header.Del(field)
 			}
-			host, port := ds.Host, ds.Port
-			return ds, net.JoinHostPort(host, strconv.Itoa(port))
-		} else {
-			return nil, rr.Next().Host
 		}
 	}
+	for _, h := range hopHeaders {
+		header.Del(h)
+	}
+}
+
+func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryService *DiscoveryService) gin.HandlerFunc {
+	rr, _ := conf.getLoadBalancer(route)
+	separator := strings.Index(route.ForwardUrl, ":")
+	serviceName, servicePath := route.ForwardUrl[:separator], route.ForwardUrl[separator+1:]
+	useDiscovery := conf.Discovery && discoveryService != nil && serviceName != "http" && serviceName != "https"
+	// next returns the discovered client, if any, and the URL to forward to.
+	// A registered service is preferred; the configured upstreams are the fallback.
+	next := func() (*DiscoveryClient, string) {
+		if useDiscovery {
+			if client, err := discoveryService.GetService(serviceName); err == nil {
+				return client, "http://" + net.JoinHostPort(client.Host, strconv.Itoa(client.Port)) + servicePath
+			}
+		}
+		if rr == nil {
+			return nil, ""
+		}
+		return nil, rr.Next().Host
+	}
 	return func(c *gin.Context) {
-		body, err := ioutil.ReadAll(c.Request.Body)
+		body, err := io.ReadAll(c.Request.Body)
 		if checkAndSendError(c, err) {
 			return
 		}
 		ds, host := next()
-		if conf.Discovery && ds == nil {
+		if host == "" {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "no active service found"})
 			return
 		}
@@ -45,16 +78,21 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 		if route.AppendPath {
 			url += c.Request.URL.Path
 		}
-		proxyReq, err := http.NewRequestWithContext(c.Request.Context(), method, url+"?"+c.Request.URL.RawQuery, bytes.NewReader(body))
+		if c.Request.URL.RawQuery != "" {
+			url += "?" + c.Request.URL.RawQuery
+		}
+		proxyReq, err := http.NewRequestWithContext(c.Request.Context(), method, url, bytes.NewReader(body))
 		if checkAndSendError(c, err) {
 			return
 		}
+		proxyReq.Header = c.Request.Header.Clone()
+		removeHopHeaders(proxyReq.Header)
 		if route.ForwardIp {
-			proxyReq.Header.Add("X-Forwarded-For", c.ClientIP())
-		}
-		proxyReq.Header = make(http.Header)
-		for h, val := range c.Request.Header {
-			proxyReq.Header.Add(h, val[0])
+			if prior := proxyReq.Header.Get("X-Forwarded-For"); prior != "" {
+				proxyReq.Header.Set("X-Forwarded-For", prior+", "+c.ClientIP())
+			} else {
+				proxyReq.Header.Set("X-Forwarded-For", c.ClientIP())
+			}
 		}
 		if route.SecureHeaders {
 			route.addSecureHeaders(c)
@@ -63,23 +101,22 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 		for h, val := range route.CustomHeaders {
 			proxyReq.Header.Add(h, val)
 		}
-		resp, err := http.DefaultClient.Do(proxyReq)
+		resp, err := proxyClient.Do(proxyReq)
 		if checkAndSendError(c, err) {
 			if ds != nil {
 				discoveryService.MarkInactive(ds)
 			}
 			return
 		}
-
-		respHeaders := make(map[string]string)
-		for h, vals := range resp.Header {
-			respHeaders[h] = vals[0]
-		}
 		defer resp.Body.Close()
-		c.DataFromReader(resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Type"), resp.Body, respHeaders)
-		for _, cookie := range resp.Cookies() {
-			c.Writer.Header().Add("Set-Cookie", cookie.String())
+
+		removeHopHeaders(resp.Header)
+		for h, vals := range resp.Header {
+			for _, val := range vals {
+				c.Writer.Header().Add(h, val)
+			}
 		}
+		c.DataFromReader(resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Type"), resp.Body, nil)
 	}
 }
 
