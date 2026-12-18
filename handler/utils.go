@@ -128,63 +128,84 @@ func (conf *Configuration) Validate() error {
 	return nil
 }
 
+func NewDiscoveryService() *DiscoveryService {
+	return &DiscoveryService{
+		services:            make(map[string][]DiscoveryClient),
+		serviceCurrentIndex: make(map[string]int),
+	}
+}
+
 func (s *DiscoveryService) GetService(serviceName string) (*DiscoveryClient, error) {
-	if _, ok := s.services[serviceName]; !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clients := s.services[serviceName]
+	if len(clients) == 0 {
 		return nil, errors.New("service not found")
 	}
-	s.serviceCurrentIndex[serviceName] = (s.serviceCurrentIndex[serviceName] + 1) % len(s.services[serviceName])
-	service := s.services[serviceName][s.serviceCurrentIndex[serviceName]]
-	if !service.Active {
-		atLeastOneActive := false
-		for _, service := range s.services[serviceName] {
-			if service.Active {
-				atLeastOneActive = true
-				break
-			}
+	for range clients {
+		s.serviceCurrentIndex[serviceName] = (s.serviceCurrentIndex[serviceName] + 1) % len(clients)
+		if service := clients[s.serviceCurrentIndex[serviceName]]; service.Active {
+			return &service, nil
 		}
-		if !atLeastOneActive {
-			return nil, errors.New("no active service found")
-		}
-		return s.GetService(serviceName)
 	}
-	return &service, nil
+	return nil, errors.New("no active service found")
 }
 
 func (s *DiscoveryService) AppendService(service *DiscoveryClient) {
-	if _, ok := s.services[service.Service]; !ok {
-		s.services[service.Service] = make([]DiscoveryClient, 0)
-	}
-	for _, client := range s.services[service.Service] {
-		if client.Host == service.Host && client.Port == service.Port {
-			client.Active = true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clients := s.services[service.Service]
+	for i := range clients {
+		if clients[i].Host == service.Host && clients[i].Port == service.Port {
+			clients[i].Active = true
 			return
 		}
 	}
-	s.services[service.Service] = append(s.services[service.Service], *service)
+	s.services[service.Service] = append(clients, *service)
 }
 
 func (s *DiscoveryService) HeartBeatServices() {
 	for {
-		for serviceName, serviceClients := range s.services {
-			for _, serviceClient := range serviceClients {
-				conn, err := net.DialTimeout("tcp", net.JoinHostPort(serviceClient.Service, strconv.Itoa(serviceClient.Port)), time.Second)
-				conn.Close()
-				serviceClient.Active = err == nil
-			}
-			s.services[serviceName] = serviceClients
-		}
+		s.checkServices()
 		<-time.After(time.Second * 60)
 	}
 }
 
-func (s *DiscoveryService) MarkInactive(client *DiscoveryClient) {
-	if _, ok := s.services[client.Service]; !ok {
-		return
+func (s *DiscoveryService) checkServices() {
+	type target struct {
+		service string
+		host    string
+		port    int
 	}
-	for _, serviceClient := range s.services[client.Service] {
-		if serviceClient.Host == client.Host && serviceClient.Port == client.Port {
-			serviceClient.Active = false
+	s.mu.Lock()
+	targets := make([]target, 0)
+	for _, clients := range s.services {
+		for _, client := range clients {
+			targets = append(targets, target{client.Service, client.Host, client.Port})
+		}
+	}
+	s.mu.Unlock()
+	for _, t := range targets {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(t.host, strconv.Itoa(t.port)), time.Second)
+		if err == nil {
+			conn.Close()
+		}
+		s.setActive(t.service, t.host, t.port, err == nil)
+	}
+}
+
+func (s *DiscoveryService) setActive(serviceName, host string, port int, active bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clients := s.services[serviceName]
+	for i := range clients {
+		if clients[i].Host == host && clients[i].Port == port {
+			clients[i].Active = active
 			return
 		}
 	}
+}
+
+func (s *DiscoveryService) MarkInactive(client *DiscoveryClient) {
+	s.setActive(client.Service, client.Host, client.Port, false)
 }
