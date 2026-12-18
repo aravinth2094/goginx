@@ -125,3 +125,32 @@ func TestDiscoveryConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDiscoveryToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	conf := Configuration{Discovery: true, DiscoveryToken: "s3cret"}
+	h, service := conf.GetDiscoveryHandler()
+	r := gin.New()
+	r.POST("/discovery", h)
+	body := `{"service":"api","host":"127.0.0.1","port":8080}`
+	for auth, want := range map[string]int{
+		"":              http.StatusUnauthorized,
+		"Bearer wrong":  http.StatusUnauthorized,
+		"s3cret":        http.StatusUnauthorized,
+		"Bearer s3cret": http.StatusOK,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/discovery", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("Authorization %q: got %d, want %d", auth, w.Code, want)
+		}
+	}
+	if _, err := service.GetService("api"); err != nil {
+		t.Errorf("registration with the right token was not stored: %v", err)
+	}
+}
