@@ -22,6 +22,9 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 	next := func() (*DiscoveryClient, string) {
 		if conf.Discovery {
 			ds := ds()
+			if ds == nil {
+				return nil, ""
+			}
 			host, port := ds.Host, ds.Port
 			return ds, net.JoinHostPort(host, strconv.Itoa(port))
 		} else {
@@ -34,6 +37,10 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 			return
 		}
 		ds, host := next()
+		if conf.Discovery && ds == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "no active service found"})
+			return
+		}
 		url := strings.TrimRight(host, "/")
 		if route.AppendPath {
 			url += c.Request.URL.Path
@@ -109,7 +116,7 @@ func (conf Configuration) GetLoggingHandler() gin.HandlerFunc {
 }
 
 func (conf Configuration) GetDiscoveryHandler() (gin.HandlerFunc, *DiscoveryService) {
-	service := &DiscoveryService{}
+	service := NewDiscoveryService()
 	go service.HeartBeatServices()
 	return func(c *gin.Context) {
 		client := &DiscoveryClient{}

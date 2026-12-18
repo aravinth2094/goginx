@@ -1,5 +1,7 @@
 package handler
 
+import "sync"
+
 type CorsConfig struct {
 	Origin         string `json:"origin"`
 	Methods        string `json:"methods"`
@@ -43,6 +45,7 @@ type DiscoveryClient struct {
 }
 
 type DiscoveryService struct {
+	mu                  sync.Mutex
 	services            map[string][]DiscoveryClient
 	serviceCurrentIndex map[string]int
 }
