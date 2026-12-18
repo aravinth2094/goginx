@@ -112,6 +112,10 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 
 		removeHopHeaders(resp.Header)
 		for h, vals := range resp.Header {
+			// Headers goginx already set (CORS, secure headers) take precedence.
+			if _, set := c.Writer.Header()[h]; set {
+				continue
+			}
 			for _, val := range vals {
 				c.Writer.Header().Add(h, val)
 			}

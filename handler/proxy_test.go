@@ -160,3 +160,20 @@ func TestProxyPassesRedirectsThrough(t *testing.T) {
 		t.Fatalf("got %d Location %q", w.Code, w.Header().Get("Location"))
 	}
 }
+
+func TestProxyRouteHeadersWin(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "https://upstream.example")
+		w.Header().Set("X-Upstream", "1")
+	}))
+	defer backend.Close()
+	route := Route{Path: "/x", ForwardUrl: backend.URL + "/", Cors: CorsConfig{Origin: "*"}}
+	r := proxyRouter(&Configuration{}, route, nil)
+	w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if got := w.Header().Values("Access-Control-Allow-Origin"); len(got) != 1 || got[0] != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %v", got)
+	}
+	if w.Header().Get("X-Upstream") != "1" {
+		t.Error("upstream header missing")
+	}
+}
