@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -95,7 +96,7 @@ func TestProxyDiscoveredServiceDown(t *testing.T) {
 	ds.AppendService(&DiscoveryClient{Service: "api", Host: "127.0.0.1", Port: port, Active: true})
 	r := proxyRouter(conf, route, ds)
 
-	if w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil)); w.Code != http.StatusInternalServerError {
+	if w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil)); w.Code != http.StatusBadGateway {
 		t.Fatalf("dead service: got %d", w.Code)
 	}
 	if w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil)); w.Body.String() != "static" {
@@ -175,5 +176,52 @@ func TestProxyRouteHeadersWin(t *testing.T) {
 	}
 	if w.Header().Get("X-Upstream") != "1" {
 		t.Error("upstream header missing")
+	}
+}
+
+func TestProxyDiscoveryOnlyRoute(t *testing.T) {
+	conf := &Configuration{Listen: ":80", Log: "log", Discovery: true,
+		Routes: []Route{{Path: "/x", ForwardUrl: "orders:/v1", AllowedMethods: []string{"GET"}}}}
+	if err := conf.Validate(); err != nil {
+		t.Fatalf("discovery-only route rejected: %v", err)
+	}
+	ds := NewDiscoveryService()
+	r := proxyRouter(conf, conf.Routes[0], ds)
+	if w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil)); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nothing registered: got %d %s", w.Code, w.Body.String())
+	}
+	var seen seenRequest
+	backend := newBackend(t, "orders", &seen)
+	host, port := hostPort(t, backend)
+	ds.AppendService(&DiscoveryClient{Service: "orders", Host: host, Port: port, Active: true})
+	if w := serve(r, httptest.NewRequest(http.MethodGet, "/x", nil)); w.Body.String() != "orders" || seen.path != "/v1" {
+		t.Fatalf("registered: got %d %q, path %q", w.Code, w.Body.String(), seen.path)
+	}
+
+	conf.Discovery = false
+	if err := conf.Validate(); err == nil {
+		t.Error("route to an unknown upstream accepted without discovery")
+	}
+}
+
+func TestProxyStreamsBody(t *testing.T) {
+	var got string
+	var length int64
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got, length = string(b), r.ContentLength
+	}))
+	defer backend.Close()
+	route := Route{Path: "/x", ForwardUrl: backend.URL + "/"}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/x", route.GetCoreHandler(&Configuration{}, http.MethodPost, nil))
+	serve(r, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("hello")))
+	if got != "hello" || length != 5 {
+		t.Errorf("backend got %q (length %d)", got, length)
+	}
+	serve(r, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if got != "" || length != 0 {
+		t.Errorf("empty body: backend got %q (length %d)", got, length)
 	}
 }

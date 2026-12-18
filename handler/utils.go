@@ -15,6 +15,15 @@ import (
 	roundrobin "github.com/hlts2/round-robin"
 )
 
+// checkAndSendBadGateway answers 502 when the upstream could not be reached.
+func checkAndSendBadGateway(c *gin.Context, err error) bool {
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return true
+	}
+	return false
+}
+
 func checkAndSendError(c *gin.Context, err error) bool {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -134,7 +143,8 @@ func (conf *Configuration) Validate() error {
 			}
 		}
 		if route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "http" && route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "file" && route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")] != "https" {
-			if _, ok := conf.Upstreams[route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")]]; !ok {
+			// With discovery on, a route may name a service that only registers itself.
+			if _, ok := conf.Upstreams[route.ForwardUrl[0:strings.Index(route.ForwardUrl, ":")]]; !ok && !conf.Discovery {
 				return fmt.Errorf("%s forwardUrl not in upstream", route.ForwardUrl)
 			}
 		}

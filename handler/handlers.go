@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"bytes"
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"net"
@@ -50,7 +50,10 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 	rr, _ := conf.getLoadBalancer(route)
 	separator := strings.Index(route.ForwardUrl, ":")
 	serviceName, servicePath := route.ForwardUrl[:separator], route.ForwardUrl[separator+1:]
-	useDiscovery := conf.Discovery && discoveryService != nil && serviceName != "http" && serviceName != "https"
+	plainURL := serviceName == "http" || serviceName == "https"
+	useDiscovery := conf.Discovery && discoveryService != nil && !plainURL
+	// A service-name route with no configured upstreams relies on discovery alone.
+	hasUpstream := plainURL || len(conf.Upstreams[serviceName]) > 0
 	// next returns the discovered client, if any, and the URL to forward to.
 	// A registered service is preferred; the configured upstreams are the fallback.
 	next := func() (*DiscoveryClient, string) {
@@ -59,16 +62,12 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 				return client, "http://" + net.JoinHostPort(client.Host, strconv.Itoa(client.Port)) + servicePath
 			}
 		}
-		if rr == nil {
+		if rr == nil || !hasUpstream {
 			return nil, ""
 		}
 		return nil, rr.Next().Host
 	}
 	return func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
-		if checkAndSendError(c, err) {
-			return
-		}
 		ds, host := next()
 		if host == "" {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "no active service found"})
@@ -81,10 +80,16 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 		if c.Request.URL.RawQuery != "" {
 			url += "?" + c.Request.URL.RawQuery
 		}
-		proxyReq, err := http.NewRequestWithContext(c.Request.Context(), method, url, bytes.NewReader(body))
+		// The request body is streamed to the upstream, not held in memory.
+		var body io.Reader = http.NoBody
+		if c.Request.ContentLength != 0 {
+			body = c.Request.Body
+		}
+		proxyReq, err := http.NewRequestWithContext(c.Request.Context(), method, url, body)
 		if checkAndSendError(c, err) {
 			return
 		}
+		proxyReq.ContentLength = c.Request.ContentLength
 		proxyReq.Header = c.Request.Header.Clone()
 		removeHopHeaders(proxyReq.Header)
 		if route.ForwardIp {
@@ -102,7 +107,7 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 			proxyReq.Header.Add(h, val)
 		}
 		resp, err := proxyClient.Do(proxyReq)
-		if checkAndSendError(c, err) {
+		if checkAndSendBadGateway(c, err) {
 			if ds != nil {
 				discoveryService.MarkInactive(ds)
 			}
@@ -164,6 +169,13 @@ func (conf Configuration) GetDiscoveryHandler() (gin.HandlerFunc, *DiscoveryServ
 	service := NewDiscoveryService()
 	go service.HeartBeatServices()
 	return func(c *gin.Context) {
+		if conf.DiscoveryToken != "" {
+			token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+			if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(conf.DiscoveryToken)) != 1 {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "a valid discovery token is required"})
+				return
+			}
+		}
 		client := &DiscoveryClient{}
 		if err := c.Bind(&client); err != nil {
 			c.AbortWithError(http.StatusBadRequest, err)

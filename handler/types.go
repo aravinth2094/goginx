@@ -38,6 +38,9 @@ type Configuration struct {
 	// TrustedProxies lists the proxy IPs or CIDRs allowed to set the
 	// client IP through X-Forwarded-For. Empty means none are trusted.
 	TrustedProxies []string `json:"trustedProxies"`
+	// DiscoveryToken, when set, must be sent as "Authorization: Bearer <token>"
+	// to register a service on /discovery.
+	DiscoveryToken string `json:"discoveryToken"`
 }
 
 type DiscoveryClient struct {
