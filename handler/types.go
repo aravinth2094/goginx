@@ -35,6 +35,9 @@ type Configuration struct {
 	Upstreams   map[string][]string `json:"upstreams"`
 	Routes      []Route             `json:"routes"`
 	Discovery   bool                `json:"discovery"`
+	// TrustedProxies lists the proxy IPs or CIDRs allowed to set the
+	// client IP through X-Forwarded-For. Empty means none are trusted.
+	TrustedProxies []string `json:"trustedProxies"`
 }
 
 type DiscoveryClient struct {

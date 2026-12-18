@@ -2,14 +2,17 @@ package config
 
 import (
 	"encoding/json"
-	"io/ioutil"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/aravinth2094/goginx/handler"
 )
 
 func readFileFromLocal(fileLocation string) ([]byte, error) {
-	return ioutil.ReadFile(fileLocation)
+	return os.ReadFile(fileLocation)
 }
 
 func readFileFromUrl(url string) ([]byte, error) {
@@ -18,14 +21,17 @@ func readFileFromUrl(url string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return ioutil.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetching %s: %s", url, resp.Status)
+	}
+	return io.ReadAll(resp.Body)
 }
 
 func readFile(fileLocation string) ([]byte, error) {
 	if fileLocation == "" {
 		return nil, nil
 	}
-	if fileLocation[0:4] == "http" {
+	if strings.HasPrefix(fileLocation, "http://") || strings.HasPrefix(fileLocation, "https://") {
 		return readFileFromUrl(fileLocation)
 	}
 	return readFileFromLocal(fileLocation)
