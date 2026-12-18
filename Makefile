@@ -2,7 +2,7 @@
 
 GOTEST=go test
 GORELEASERCMD=goreleaser
-FLAGS=--skip-publish --snapshot --rm-dist
+FLAGS=--snapshot --clean
 
 all: test build
 test:

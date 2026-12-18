@@ -38,7 +38,7 @@ func (route Route) GetCoreHandler(conf *Configuration, method string, discoveryS
 		if route.AppendPath {
 			url += c.Request.URL.Path
 		}
-		proxyReq, err := http.NewRequest(method, url+"?"+c.Request.URL.RawQuery, bytes.NewReader(body))
+		proxyReq, err := http.NewRequestWithContext(c.Request.Context(), method, url+"?"+c.Request.URL.RawQuery, bytes.NewReader(body))
 		if checkAndSendError(c, err) {
 			return
 		}
