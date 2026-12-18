@@ -107,13 +107,13 @@ func StartWithConfig(conf *handler.Configuration) error {
 				}
 				handlerFunction = cache.CachePage(store, time.Duration(route.Cache)*time.Second, handlerFunction)
 			}
+			handlers := []gin.HandlerFunc{handlerFunction}
 			if route.Timeout > 0 {
-				handlerFunction = timeout.New(
-					timeout.WithTimeout(time.Duration(route.Timeout)*time.Millisecond),
-					timeout.WithHandler(handlerFunction),
-				)
+				handlers = append([]gin.HandlerFunc{
+					timeout.New(timeout.WithTimeout(time.Duration(route.Timeout) * time.Millisecond)),
+				}, handlers...)
 			}
-			r.Handle(method, route.Path, handlerFunction)
+			r.Handle(method, route.Path, handlers...)
 		}
 	}
 
