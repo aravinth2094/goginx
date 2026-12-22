@@ -53,8 +53,8 @@ github.com/gin-contrib/gzip v1.2.10 h1:wHeVRAuhY5/CNXEo0gdto+Ajo5FEfKIX9GH15bkzx
 github.com/gin-contrib/gzip v1.2.10/go.mod h1:jDsAa3ADH+IKTOwF4HMtvw+mfXlKOaPjcSMOjykcOQ0=
 github.com/gin-contrib/sse v1.2.1 h1:VAN6YEQlc6DbKmGYzSHZ72JWk5fp4gZaDwie4+bXx7s=
 github.com/gin-contrib/sse v1.2.1/go.mod h1:9ivB3pROCxcwnwHvAoYaHLwNQMGmzCjgriA04TuNIAc=
-github.com/gin-contrib/timeout v1.2.5 h1:fDDAsQwFHvt1UWoU86iFNAk/6V9euq2MxKZLtKF+DTA=
-github.com/gin-contrib/timeout v1.2.5/go.mod h1:v+ewfri+iKK61tfc3Eg5/48NpEax8BMOiE418nYgIQk=
+github.com/gin-contrib/timeout v1.2.6 h1:Jg48unvq3i1ENFzPdQT/dxmynCHx7eGjrDlpgebB9bw=
+github.com/gin-contrib/timeout v1.2.6/go.mod h1:XkADwzZVVN7M93tmC40rX6Enz5i/fqayXpfSN19ty80=
 github.com/gin-contrib/zap v1.1.11 h1:ux/Jlp+/crAaRttblGW/LuEQqU9v0m3xBxWeMvjbzOk=
 github.com/gin-contrib/zap v1.1.11/go.mod h1:AB0jRoTOkcNZRJdTYqRK7xEff67kHuRQ2wgJKlo013Q=
 github.com/gin-gonic/gin v1.12.0 h1:b3YAbrZtnf8N//yjKeU2+MQsh2mY5htkZidOM7O0wG8=
