@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	github.com/gin-contrib/cache v1.4.10
-	github.com/gin-contrib/gzip v1.2.10
+	github.com/gin-contrib/gzip v1.2.11
 	github.com/gin-contrib/timeout v1.2.5
 	github.com/gin-contrib/zap v1.1.11
 	github.com/gin-gonic/gin v1.12.0
